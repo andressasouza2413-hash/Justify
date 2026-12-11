@@ -60,7 +60,10 @@
     </div>
 
     <div class="grid">
-      <div><label for="username">Username</label><input id="username" placeholder="ex: joao.pedro" /></div>
+      <div><label for="nomeCompleto">Nome completo</label><input id="nomeCompleto" placeholder="Seu nome completo" maxlength="80" /></div>
+      <div><label for="username">Nome de usuário</label><input id="username" placeholder="ex: joao.pedro" maxlength="30" /></div>
+    </div>
+    <div class="grid">
       <div><label for="turno">Turno</label>
         <select id="turno">
           <option value="">Selecione</option>
@@ -68,15 +71,18 @@
           <option value="noite">Noite</option><option value="integral">Integral</option>
         </select>
       </div>
+      <div><label for="serie">Série</label><input id="serie" placeholder="Ex.: 2º ano" maxlength="20" /></div>
     </div>
-    <label for="bioInput">Bio</label>
-    <input id="bioInput" placeholder="Ex.: 2º ano • Turma B" />
     <div class="grid">
-      <div><label for="serie">Série</label><input id="serie" placeholder="Ex.: 2º ano" /></div>
-      <div><label for="turma">Turma</label><input id="turma" placeholder="Ex.: B" /></div>
+      <div><label for="turma">Turma</label><input id="turma" placeholder="Ex.: B" maxlength="20" /></div>
+      <div><label for="bioInput">Bio</label><input id="bioInput" placeholder="Fale um pouco sobre você" maxlength="120" /></div>
     </div>
+    <p style="color:var(--muted);font-size:13px;margin-top:12px">O nome de usuário aceita letras, números, ponto e underline (3 a 30 caracteres).</p>
 
-    <div style="margin-top:22px"><button class="btn" id="salvar">Salvar alterações</button></div>
+    <div style="margin-top:22px;display:flex;gap:10px;flex-wrap:wrap">
+      <button class="btn" id="salvar">Salvar alterações</button>
+      <span id="msgInline" style="font-size:13px;color:var(--muted);align-self:center"></span>
+    </div>
   </div>
 
   <div class="card">
@@ -108,8 +114,9 @@
     if(!data || data.role!=='aluno') return location.href='login.html';
     perfil=data;
     $('nome').textContent = perfil.nome_completo || 'Aluno';
-    $('bio').textContent = perfil.bio || 'Aluno';
+    $('bio').textContent = [perfil.serie, perfil.turma ? 'Turma '+perfil.turma : ''].filter(Boolean).join(' • ') || perfil.bio || 'Aluno';
     $('turnoTag').textContent = perfil.turno ? '('+perfil.turno+')' : '';
+    $('nomeCompleto').value = perfil.nome_completo || '';
     $('username').value = perfil.username || '';
     $('bioInput').value = perfil.bio || '';
     $('turno').value = perfil.turno || '';
@@ -137,34 +144,74 @@
     toast('Foto atualizada!');
   });
 
+  function validarUsername(u){
+    if(!u) return {ok:true, value:null};
+    if(u.length < 3 || u.length > 30) return {ok:false, msg:'O nome de usuário deve ter entre 3 e 30 caracteres.'};
+    if(!/^[a-zA-Z0-9._]+$/.test(u)) return {ok:false, msg:'Use apenas letras, números, ponto e underline no nome de usuário.'};
+    return {ok:true, value:u.toLowerCase()};
+  }
+
   $('salvar').onclick = async () => {
-    const serie = $('serie').value.trim(), turma = $('turma').value.trim();
-    const { error } = await db.from('profiles').update({
-      username: $('username').value.trim() || null,
-      bio: $('bioInput').value.trim(),
-      turno: $('turno').value || null,
-      serie, turma, updated_at: new Date().toISOString()
-    }).eq('id', eu.id);
-    if(error) return toast(error.message);
-    $('bio').textContent = $('bioInput').value || 'Aluno';
-    perfil.serie=serie; perfil.turma=turma; perfil.turno=$('turno').value;
+    const nome = $('nomeCompleto').value.trim();
+    const usernameRaw = $('username').value.trim();
+    const serie = $('serie').value.trim();
+    const turma = $('turma').value.trim().toUpperCase();
+    const turno = $('turno').value || null;
+    const bio = $('bioInput').value.trim();
+
+    if(!nome || nome.length < 3) return toast('Informe seu nome completo (mínimo 3 caracteres).');
+    const uv = validarUsername(usernameRaw);
+    if(!uv.ok) return toast(uv.msg);
+
+    const btn = $('salvar'); btn.disabled=true; btn.textContent='Salvando...';
+    const payload = {
+      nome_completo: nome,
+      username: uv.value,
+      bio: bio || null,
+      turno,
+      serie: serie || null,
+      turma: turma || null,
+      updated_at: new Date().toISOString()
+    };
+    const { error } = await db.from('profiles').update(payload).eq('id', eu.id);
+    btn.disabled=false; btn.textContent='Salvar alterações';
+    if(error){
+      if(/username/i.test(error.message||'') && /unique|duplicate/i.test(error.message||'')) return toast('Esse nome de usuário já está em uso.');
+      return toast(error.message);
+    }
+    Object.assign(perfil, payload);
+    $('nome').textContent = nome;
+    $('bio').textContent = [serie, turma ? 'Turma '+turma : ''].filter(Boolean).join(' • ') || bio || 'Aluno';
+    $('username').value = uv.value || '';
+    $('turma').value = turma;
+    $('turnoTag').textContent = turno ? '('+turno+')' : '';
     toast('Perfil atualizado!');
     carregarAvisos();
   };
 
+  function avisoAtivo(a){
+    if(!a.expira_em) return true;
+    const t=new Date(a.expira_em).getTime();
+    return !isNaN(t) && t > Date.now();
+  }
+
   async function carregarAvisos(){
-    const { data } = await db.from('avisos').select('*').order('created_at',{ascending:false}).limit(40);
+    const agoraIso = new Date().toISOString();
+    let data=null;
+    const q = await db.from('avisos').select('*').or(`expira_em.is.null,expira_em.gt.${agoraIso}`).order('created_at',{ascending:false}).limit(60);
+    if(!q.error) data=q.data; else { const q2=await db.from('avisos').select('*').order('created_at',{ascending:false}).limit(60); data=q2.data||[]; }
     const rel = (data||[]).filter(a => {
+      if(!avisoAtivo(a)) return false;
       const roleOk = !a.destinatario_role || a.destinatario_role === 'todos' || a.destinatario_role === 'aluno';
       const turmaOk = !a.turma || a.turma === perfil.turma;
       const turnoOk = !a.turno || !perfil.turno || a.turno === perfil.turno;
       return roleOk && turmaOk && turnoOk;
     }).slice(0,20);
     const box=$('avisos');
-    if(!rel.length){ box.innerHTML='<p class="empty">Nenhum aviso para o seu turno hoje.</p>'; return; }
+    if(!rel.length){ box.innerHTML='<p class="empty">Nenhum aviso ativo no momento.</p>'; return; }
     box.innerHTML = rel.map(a=>`
       <div class="notif"><b>${esc(a.titulo)}</b><p>${esc(a.assunto||'')}</p>
-      <time>${fmt(a.created_at)} ${a.autor_nome?'• '+esc(a.autor_nome):''} ${a.turno?'• '+a.turno:''}</time></div>`).join('');
+      <time>${fmt(a.created_at)} ${a.autor_nome?'• '+esc(a.autor_nome):''} ${a.turno?'• turno '+esc(a.turno):''}${a.expira_em?` • válido até ${fmt(a.expira_em)}`:''}</time></div>`).join('');
   }
 </script>
 </body>

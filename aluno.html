@@ -94,13 +94,12 @@
 
 <div class="container">
   <h1>Painel do Aluno</h1>
-  <p class="sub">Justifique faltas e atrasos, receba avisos e converse com professores e gestão.</p>
+  <p class="sub">Lance justificativas, acompanhe seu status e fique por dentro dos avisos da gestão.</p>
 
   <div class="acoes">
-    <a class="acao" href="criar-justificativa.html"><div class="ic">📝</div><b>Lançar justificativas</b><small>Justificar falta ou atraso</small></a>
-    <button class="acao" onclick="abrirChat('professor')"><div class="ic">👩‍🏫</div><b>Chat com professores</b><small>Fale com seus professores</small></button>
-    <button class="acao" onclick="abrirChat('gestao')"><div class="ic">🏫</div><b>Chat com a gestão</b><small>Fale com a administração</small></button>
-    <a class="acao" href="#pesquisa"><div class="ic">🔎</div><b>Pesquisar professor</b><small>Ver perfil e avisos</small></a>
+    <a class="acao" href="criar-justificativa.html"><div class="ic">📝</div><b>Lançar justificativa</b><small>Justificar falta ou atraso</small></a>
+    <a class="acao" href="aluno-perfil.html"><div class="ic">👤</div><b>Editar perfil</b><small>Atualize seus dados</small></a>
+    <button class="acao" onclick="abrirChatGestao()"><div class="ic">💬</div><b>Falar com a gestão</b><small>Envie uma mensagem</small></button>
   </div>
 
   <div class="cols">
@@ -109,22 +108,11 @@
         <div class="panel-h"><h2>📋 Minhas justificativas</h2><span class="pill" id="hojeTag"></span></div>
         <div id="minhas" style="overflow-x:auto"></div>
       </div>
-
-      <div class="panel" id="pesquisa">
-        <div class="panel-h"><h2>🔎 Pesquisar professor</h2></div>
-        <div class="panel-b">
-          <div class="search">
-            <input id="buscaProf" placeholder="Nome, username ou matéria..." />
-            <button class="btn" id="btnBusca">Buscar</button>
-          </div>
-          <div id="resProfs"></div>
-        </div>
-      </div>
     </div>
 
     <div>
       <div class="panel">
-        <div class="panel-h"><h2>🔔 Avisos e notificações</h2><span class="pill" id="turnoTag"></span></div>
+        <div class="panel-h"><h2>🔔 Avisos da gestão</h2><span class="pill" id="turnoTag"></span></div>
         <div class="panel-b" id="notificacoes"><p class="empty">Carregando...</p></div>
       </div>
     </div>
@@ -146,7 +134,7 @@
   const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
   if (localStorage.getItem('justify_tema') === 'escuro') document.documentElement.setAttribute('data-theme','escuro');
 
-  let eu = null, perfil = null, contatoAtual = null, canalChat = null, canalMsg = null;
+  let eu = null, perfil = null, contatoGestao = null, canalMsg = null;
   const $ = (id) => document.getElementById(id);
   const toast = (t) => { const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(el._t); el._t = setTimeout(()=>el.style.display='none', 2600); };
   const fmt = (d) => d ? new Date(d).toLocaleString('pt-BR', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) : '—';
@@ -159,30 +147,53 @@
     if (!data || data.role !== 'aluno') return location.href = 'login.html';
     perfil = data;
     $('nomeTopo').textContent = perfil.nome_completo || perfil.username || 'Aluno';
-    $('roleTopo').textContent = `${perfil.serie||''} ${perfil.turma?'• Turma '+perfil.turma:''}`.trim() || 'Aluno';
+    $('roleTopo').textContent = [perfil.serie, perfil.turma ? 'Turma '+perfil.turma : ''].filter(Boolean).join(' • ') || 'Aluno';
     $('hojeTag').textContent = new Date().toLocaleDateString('pt-BR');
-    $('turnoTag').textContent = perfil.turno || '';
+    $('turnoTag').textContent = perfil.turno ? ('Turno: ' + perfil.turno) : 'Todos os turnos';
     await Promise.all([carregarAvisos(), carregarMinhas()]);
+    // atualiza avisos periodicamente para sumir quando expirar
+    setInterval(carregarAvisos, 60000);
   })();
 
   $('sair').onclick = async () => { await db.auth.signOut(); location.href = 'login.html'; };
 
+  function avisoAtivo(a){
+    if (!a.expira_em) return true;
+    const t = new Date(a.expira_em).getTime();
+    return !isNaN(t) && t > Date.now();
+  }
+
   async function carregarAvisos(){
-    const { data } = await db.from('avisos').select('*').order('created_at', { ascending:false }).limit(40);
+    // busca avisos ativos (expira_em nulo ou no futuro). fallback: filtra no cliente.
+    const agoraIso = new Date().toISOString();
+    let data = null;
+    const q = await db.from('avisos').select('*')
+      .or(`expira_em.is.null,expira_em.gt.${agoraIso}`)
+      .order('created_at', { ascending:false }).limit(60);
+    if (!q.error) data = q.data;
+    else {
+      // fallback caso coluna expira_em ainda não exista
+      const q2 = await db.from('avisos').select('*').order('created_at', { ascending:false }).limit(60);
+      data = q2.data || [];
+    }
     const relevantes = (data||[]).filter(a => {
+      if (!avisoAtivo(a)) return false;
       const roleOk = !a.destinatario_role || a.destinatario_role === 'todos' || a.destinatario_role === 'aluno';
       const turmaOk = !a.turma || a.turma === perfil.turma;
       const turnoOk = !a.turno || !perfil.turno || a.turno === perfil.turno;
       return roleOk && turmaOk && turnoOk;
     }).slice(0,20);
     const box = $('notificacoes');
-    if (!relevantes.length) { box.innerHTML = '<p class="empty">Nenhum aviso para o seu turno no momento.</p>'; return; }
-    box.innerHTML = relevantes.map(a => `
+    if (!relevantes.length) { box.innerHTML = '<p class="empty">Nenhum aviso ativo no momento.</p>'; return; }
+    box.innerHTML = relevantes.map(a => {
+      const exp = a.expira_em ? `<span style="color:var(--warning)"> • válido até ${fmt(a.expira_em)}</span>` : '';
+      return `
       <div class="notif">
         <b>${esc(a.titulo)}</b>
         <p>${esc(a.assunto||'')}</p>
-        <time>${fmt(a.created_at)} ${a.autor_nome?'• '+esc(a.autor_nome):''} ${a.turno?'• '+a.turno:''}</time>
-      </div>`).join('');
+        <time>${fmt(a.created_at)} ${a.autor_nome?'• '+esc(a.autor_nome):''} ${a.turno?'• turno '+esc(a.turno):''}${exp}</time>
+      </div>`;
+    }).join('');
   }
 
   async function carregarMinhas(){
@@ -219,86 +230,51 @@
   };
   window.fecharModal = () => $('modal').classList.remove('open');
 
-  /* Pesquisa de professor */
-  $('btnBusca').onclick = buscarProf;
-  $('buscaProf').addEventListener('keydown', e => { if (e.key === 'Enter') buscarProf(); });
-  async function buscarProf(){
-    const q = $('buscaProf').value.trim();
-    if (!q) return;
-    const { data } = await db.from('profiles').select('id,nome_completo,username,materias,turno')
-      .eq('role','professor')
-      .or(`nome_completo.ilike.%${q}%,username.ilike.%${q}%`)
-      .limit(12);
-    const box = $('resProfs');
-    if (!data || !data.length) { box.innerHTML = '<p class="empty">Nenhum professor encontrado.</p>'; return; }
-    box.innerHTML = data.map(p => `
-      <div class="res">
-        <div><b>${esc(p.nome_completo)}</b><br><small>@${esc(p.username||'—')} • ${(p.materias||[]).map(esc).join(', ')||'—'} • ${esc(p.turno||'')}</small></div>
-        <button class="btn sm" onclick="verProf('${p.id}')">Perfil</button>
-      </div>`).join('');
-  }
-  window.verProf = async (id) => {
-    const { data: p } = await db.from('profiles').select('*').eq('id', id).single();
-    const { data: av } = await db.from('avisos').select('*').eq('autor_id', id)
-      .order('created_at',{ascending:false}).limit(8);
-    $('modalBox').innerHTML = `
-      <h3>${esc(p.nome_completo)}</h3>
-      <div class="kv"><span>Username</span><b>@${esc(p.username||'—')}</b></div>
-      <div class="kv"><span>Matérias</span><b>${(p.materias||[]).map(esc).join(', ')||'—'}</b></div>
-      <div class="kv"><span>Turmas</span><b>${(p.turmas||[]).map(esc).join(', ')||'—'}</b></div>
-      <div class="kv"><span>Turno</span><b>${esc(p.turno||'—')}</b></div>
-      <h3 style="margin-top:20px;font-size:15px">Avisos publicados</h3>
-      ${(av&&av.length)?av.map(a=>`<div class="kv"><span>${esc(a.titulo)}</span><b>${fmt(a.created_at)}</b></div>`).join(''):'<p class="empty">Nenhum aviso.</p>'}
-      <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
-        <button class="btn" onclick="fecharModal();abrirChat('professor','${p.id}','${esc(p.nome_completo)}')">Enviar mensagem</button>
-        <button class="btn ghost" onclick="fecharModal()">Fechar</button>
-      </div>`;
-    $('modal').classList.add('open');
-  };
-
-  /* ================= CHAT ================= */
+  /* ================= CHAT (aluno <-> gestão) ================= */
   window.toggleChat = () => $('chat').classList.toggle('open');
 
-  window.abrirChat = async (role, id, nome) => {
-    canalChat = role;
+  window.abrirChatGestao = async () => {
     $('chat').classList.add('open');
-    if (id && nome) return abrirConversa({ id, nome_completo: nome, role });
-    $('chatTitulo').textContent = role === 'gestao' ? 'Chat com a gestão' : (role === 'professor' ? 'Chat com professores' : 'Chat com alunos');
-    $('chatBody').innerHTML = '<div class="contatos" id="lista"><p class="empty" style="padding:16px">Carregando contatos...</p></div>';
+    $('chatTitulo').textContent = 'Chat com a gestão';
+    $('chatBody').innerHTML = '<div class="contatos" id="lista"><p class="empty" style="padding:16px">Carregando gestão...</p></div>';
+
+    // tenta achar uma gestão; se houver várias, lista para escolher
     const { data } = await db.from('profiles').select('id,nome_completo,username,role')
-      .eq('role', role).neq('id', eu.id).order('nome_completo').limit(50);
+      .eq('role', 'gestao').neq('id', eu.id).order('nome_completo').limit(50);
     const box = $('lista');
-    if (!data || !data.length) { box.innerHTML = `<p class="empty" style="padding:16px">Nenhum contato de ${role}.</p>`; return; }
+    if (!data || !data.length) { box.innerHTML = '<p class="empty" style="padding:16px">Nenhum contato da gestão disponível no momento.</p>'; return; }
+    if (data.length === 1) return abrirConversa(data[0]);
     box.innerHTML = data.map(c => `
-      <div class="contato" onclick='abrirConversa(${JSON.stringify(c)})'>
-        <div class="avatar">${(c.nome_completo||'?')[0].toUpperCase()}</div>
-        <div><b>${esc(c.nome_completo)}</b><br><small style="color:var(--muted)">@${esc(c.username||'—')}</small></div>
+      <div class="contato" onclick='abrirConversa(${JSON.stringify({id:c.id,nome_completo:c.nome_completo,role:c.role})})'>
+        <div class="avatar">${(c.nome_completo||'G')[0].toUpperCase()}</div>
+        <div><b>${esc(c.nome_completo)}</b><br><small style="color:var(--muted)">@${esc(c.username||'gestao')}</small></div>
       </div>`).join('');
   };
 
   window.abrirConversa = async (c) => {
-    contatoAtual = c;
-    $('chatTitulo').textContent = c.nome_completo || 'Conversa';
+    contatoGestao = c;
+    $('chatTitulo').textContent = c.nome_completo || 'Gestão';
     $('chatBody').innerHTML = `
-      <div class="head"><button class="btn ghost sm" onclick="abrirChat('${canalChat}')">←</button><b>${esc(c.nome_completo)}</b></div>
+      <div class="head"><button class="btn ghost sm" onclick="abrirChatGestao()">←</button><b>${esc(c.nome_completo||'Gestão')}</b></div>
       <div class="msgs" id="msgs"></div>
       <form id="formMsg"><input id="inputMsg" placeholder="Escreva uma mensagem..." autocomplete="off"/><button class="btn" type="submit">➤</button></form>`;
     await carregarMensagens();
     $('formMsg').addEventListener('submit', enviarMensagem);
     if (canalMsg) db.removeChannel(canalMsg);
-    canalMsg = db.channel('chat-aluno')
+    canalMsg = db.channel('chat-aluno-gestao-' + eu.id)
       .on('postgres_changes', { event:'INSERT', schema:'public', table:'mensagens' }, payload => {
         const m = payload.new;
-        if ((m.remetente_id === eu.id && m.destinatario_id === contatoAtual.id) ||
-            (m.remetente_id === contatoAtual.id && m.destinatario_id === eu.id)) {
-          if (m.remetente_id !== eu.id) carregarMensagens();
-        }
+        if (!contatoGestao) return;
+        const pertence = (m.remetente_id === eu.id && m.destinatario_id === contatoGestao.id) ||
+                         (m.remetente_id === contatoGestao.id && m.destinatario_id === eu.id);
+        if (pertence) carregarMensagens();
       }).subscribe();
   };
 
   async function carregarMensagens(){
+    if (!contatoGestao) return;
     const { data } = await db.from('mensagens').select('*')
-      .or(`and(remetente_id.eq.${eu.id},destinatario_id.eq.${contatoAtual.id}),and(remetente_id.eq.${contatoAtual.id},destinatario_id.eq.${eu.id})`)
+      .or(`and(remetente_id.eq.${eu.id},destinatario_id.eq.${contatoGestao.id}),and(remetente_id.eq.${contatoGestao.id},destinatario_id.eq.${eu.id})`)
       .order('created_at', { ascending:true }).limit(200);
     const box = $('msgs');
     if (!box) return;
@@ -312,11 +288,11 @@
   async function enviarMensagem(e){
     e.preventDefault();
     const inp = $('inputMsg'); const texto = inp.value.trim();
-    if (!texto) return;
+    if (!texto || !contatoGestao) return;
     inp.value = '';
     const { error } = await db.from('mensagens').insert({
       remetente_id: eu.id, remetente_nome: perfil.nome_completo,
-      destinatario_id: contatoAtual.id, conteudo: texto
+      destinatario_id: contatoGestao.id, conteudo: texto
     });
     if (error) return toast(error.message);
     carregarMensagens();

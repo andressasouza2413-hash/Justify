@@ -39,13 +39,13 @@
 </head>
 <body>
 <div class="topbar"><div class="topbar-in">
-  <a class="brand" href="professor.html"><span class="dot">J</span> Justify</a>
+  <a class="brand" href="gestao.html"><span class="dot">J</span> Justify</a>
   <a class="btn light" id="voltar">← Voltar</a>
 </div></div>
 
 <div class="container">
   <h1>📣 Criar e publicar aviso</h1>
-  <p class="sub">O aviso será enviado como notificação para os destinatários escolhidos.</p>
+  <p class="sub">Publique um aviso para os alunos. Defina um prazo para ele desaparecer automaticamente.</p>
 
   <div class="card">
     <label for="titulo">Nome do aviso <span class="req">*</span></label>
@@ -88,6 +88,10 @@
       </div>
     </div>
 
+    <label for="expira">Validade do aviso (prazo para sumir) <span class="req">*</span></label>
+    <input type="datetime-local" id="expira" required />
+    <p style="color:var(--muted);font-size:13px;margin-top:6px">O aviso aparece no painel do aluno até esta data/hora e some automaticamente depois.</p>
+
     <div style="margin-top:22px;display:flex;gap:10px;flex-wrap:wrap">
       <button class="btn" id="publicar">Publicar aviso</button>
       <button class="btn light" id="previsualizar" type="button">Pré-visualizar</button>
@@ -117,9 +121,13 @@
     if(!user) return location.href='login.html';
     eu=user;
     const { data } = await db.from('profiles').select('*').eq('id',user.id).single();
-    if(!data || (data.role!=='professor' && data.role!=='gestao')) return location.href='login.html';
+    if(!data || data.role!=='gestao') return location.href='login.html';
     perfil=data;
-    $('voltar').href = data.role==='gestao' ? 'gestao.html' : 'professor.html';
+    $('voltar').href = 'gestao.html';
+    // padrão: expira em 24h
+    const d = new Date(Date.now() + 24*60*60*1000);
+    const pad = (n)=> String(n).padStart(2,'0');
+    $('expira').value = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   })();
 
   $('previsualizar').onclick = () => {
@@ -133,26 +141,39 @@
     const btn=$('publicar');
     const titulo=$('titulo').value.trim();
     const assunto=$('assunto').value.trim();
+    const expira=$('expira').value;
     if(!titulo) return show('O nome do aviso é obrigatório.', 'err');
     if(!assunto) return show('O assunto é obrigatório.', 'err');
+    if(!expira) return show('Defina o prazo de validade do aviso.', 'err');
+    const expiraDate = new Date(expira);
+    if(isNaN(expiraDate.getTime()) || expiraDate <= new Date()) return show('A validade precisa ser uma data/hora futura.', 'err');
     btn.disabled=true; btn.textContent='Publicando...';
     try{
-      const { error } = await db.from('avisos').insert({
+      const payload = {
         autor_id: eu.id, autor_nome: perfil.nome_completo,
         titulo, assunto,
         turma: $('turma').value.trim() || null,
         turno: $('turno').value || null,
-        destinatario_role: $('dest').value
-      });
-      if(error) throw error;
+        destinatario_role: $('dest').value,
+        expira_em: expiraDate.toISOString()
+      };
+      let { error } = await db.from('avisos').insert(payload);
+      if(error && /expira_em/i.test(error.message||'')){
+        const fb = { ...payload }; delete fb.expira_em;
+        ({ error } = await db.from('avisos').insert(fb));
+        if(error) throw error;
+        show('Aviso publicado, mas o prazo não foi salvo (coluna expira_em ausente no banco). Execute a migração SQL.', 'ok');
+      } else if(error) throw error;
+      else show('Aviso publicado! Ele ficará visível até o prazo definido.', 'ok');
 
-      // notificacao broadcast
-      await db.from('notificacoes').insert({
-        destinatario_role: $('dest').value === 'todos' ? null : $('dest').value,
-        titulo, mensagem: assunto, tipo: $('tipo').value
-      });
+      // notificacao broadcast (best effort)
+      try {
+        await db.from('notificacoes').insert({
+          destinatario_role: $('dest').value === 'todos' ? null : $('dest').value,
+          titulo, mensagem: assunto, tipo: $('tipo').value
+        });
+      } catch(e) {}
 
-      show('Aviso publicado com sucesso!', 'ok');
       $('titulo').value=''; $('assunto').value=''; $('preview').style.display='none';
     }catch(err){
       show(err.message||'Erro ao publicar aviso.', 'err');

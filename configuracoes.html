@@ -59,7 +59,7 @@
 
 <div class="container">
   <h1>⚙️ Configurações <span class="badge" id="roleBadge"></span></h1>
-  <p class="sub">Regras, tolerâncias, comunicações, permissões, tema e modelos de comprovativo.</p>
+  <p class="sub">Personalize a aparência e consulte as regras da escola. A gestão pode ajustar regras, permissões e modelos.</p>
 
   <div class="card">
     <h2>Tema</h2>
@@ -68,8 +68,8 @@
   </div>
 
   <div class="card">
-    <h2>Regras do sistema e tolerâncias <span id="avisoGestao" class="badge" style="display:none">somente gestão edita</span></h2>
-    <p class="desc">A gestão define as regras que valem para toda a escola.</p>
+    <h2>Regras e tolerâncias <span id="avisoGestao" class="badge" style="display:none">somente gestão edita</span></h2>
+    <p class="desc">Regras que valem para toda a escola. Apenas a gestão pode alterá-las.</p>
     <label for="regras">Regras gerais</label>
     <textarea id="regras"></textarea>
     <div class="grid">
@@ -81,27 +81,27 @@
   </div>
 
   <div class="card">
-    <h2>Comunicações</h2>
-    <p class="desc">Envie uma mensagem direta para a gestão.</p>
-    <label for="contatoMsg">Mensagem para a gestão</label>
+    <h2>Comunicação com a gestão</h2>
+    <p class="desc">Envie uma solicitação para a gestão (dúvidas, correções de cadastro, etc.).</p>
+    <label for="contatoMsg">Mensagem</label>
     <textarea id="contatoMsg" placeholder="Escreva sua mensagem, dúvida ou solicitação..."></textarea>
     <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
       <button class="btn" id="enviarContato">Enviar à gestão</button>
-      <a class="btn light" id="mailGestao" href="#">✉️ Enviar e-mail</a>
+      <a class="btn light" id="mailGestao" href="#">✉️ E-mail da gestão</a>
     </div>
   </div>
 
   <div class="card">
-    <h2>Permissões</h2>
-    <p class="desc">Resumo das permissões por perfil. A gestão pode ajustar as descrições.</p>
+    <h2>Permissões e política de acesso</h2>
+    <p class="desc">Quem pode fazer o quê na plataforma. A gestão pode ajustar.</p>
     <label for="permissoes">Permissões</label>
     <textarea id="permissoes"></textarea>
     <div style="margin-top:16px"><button class="btn" id="salvarPerm" disabled>Salvar permissões</button></div>
   </div>
 
   <div class="card">
-    <h2>Modelos de comprovativo</h2>
-    <p class="desc">Exportações e relatórios de justificativas. Use os modelos para gerar documentos.</p>
+    <h2>Modelos e relatórios</h2>
+    <p class="desc">Exporte justificativas e gerencie modelos de comprovativo.</p>
     <div id="modelos"><p class="empty">Carregando...</p></div>
 
     <div id="novoModelo" style="display:none;margin-top:18px;border-top:1px solid var(--border);padding-top:16px">
@@ -145,7 +145,7 @@
     if(!data) return location.href='login.html';
     perfil=data; ehGestao = data.role==='gestao';
     $('roleBadge').textContent = data.role;
-    $('voltar').href = data.role==='gestao' ? 'gestao.html' : (data.role==='professor' ? 'professor.html' : 'aluno.html');
+    $('voltar').href = data.role==='gestao' ? 'gestao.html' : 'aluno.html';
 
     const { data: rows } = await db.from('configuracoes').select('*');
     (rows||[]).forEach(r => cfg[r.chave] = r.valor);
@@ -228,7 +228,7 @@
 
   $('exportCSV').onclick = async () => {
     const { data } = await db.from('justificativas').select('*').order('created_at',{ascending:false});
-    if(!data || !data.length) return show('Nenhuma justificativa para exportar.', 'err');
+    if(!data || !data.length) return show('Nenhuma justificativa para exportar (ou sem permissão).', 'err');
     const cab = ['aluno','tipo','titulo','motivo','data_ocorrencia','horario','aula','status','autor','criado_em'];
     const linhas = data.map(j => [j.aluno_nome,j.tipo,j.titulo,j.motivo,j.data_ocorrencia,j.horario,j.aula,j.status,j.autor_nome,j.created_at]
       .map(v => '"' + String(v==null?'':v).replace(/"/g,'""') + '"').join(','));

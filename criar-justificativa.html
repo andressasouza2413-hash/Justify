@@ -115,18 +115,13 @@
     if(!user) return location.href='login.html';
     eu=user;
     const { data } = await db.from('profiles').select('*').eq('id',user.id).single();
-    if(!data || (data.role!=='aluno' && data.role!=='professor')) return location.href='login.html';
+    if(!data || data.role!=='aluno') return location.href='login.html';
     perfil=data;
-    $('voltar').href = data.role==='professor' ? 'professor.html' : 'aluno.html';
+    $('voltar').href = 'aluno.html';
     const hoje = new Date().toISOString().slice(0,10);
     $('data').value = hoje;
 
-    if(data.role==='professor'){
-      $('blocoAluno').style.display='block';
-      $('tituloPag').textContent='📝 Lançar atraso / falta de aluno';
-    } else {
-      alunoSel = { id: data.id, nome_completo: data.nome_completo };
-    }
+    alunoSel = { id: data.id, nome_completo: data.nome_completo };
   })();
 
   document.querySelectorAll('.tipo').forEach(t => t.onclick = () => {
